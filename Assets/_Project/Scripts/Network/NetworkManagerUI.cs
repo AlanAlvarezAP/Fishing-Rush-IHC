@@ -92,23 +92,45 @@ public class NetworkManagerUI : MonoBehaviour
         {
             UnlockCursor();
         }
-
-        RevisarReconexion();
     }
 
     /// <summary>
-    /// Respaldo: si el celular quedo sin conexion y sin ningun intento en marcha (algun fallo
-    /// en el que Netcode no aviso), se vuelve a intentar. Asi nunca se queda "muerto".
+    /// Donde corren las corrutinas de reconexion. ShowGameHUD apaga el objeto de esta UI, y en un
+    /// objeto apagado no se pueden iniciar corrutinas (ni corre Update): se usan las del
+    /// NetworkManager, que siempre esta activo.
     /// </summary>
-    private void RevisarReconexion()
+    private MonoBehaviour Ejecutor
     {
-        if (!modoCliente || rutinaReconexion != null) return;
+        get
+        {
+            var nm = NetworkManager.Singleton;
+            if (nm != null && nm.isActiveAndEnabled) return nm;
+            return this;
+        }
+    }
 
-        var nm = NetworkManager.Singleton;
-        if (nm == null || nm.IsServer || nm.ShutdownInProgress || nm.IsListening) return;
+    private void IniciarReconexion()
+    {
+        if (rutinaReconexion == null) rutinaReconexion = Ejecutor.StartCoroutine(ReconectarRutina());
+    }
 
-        Debug.Log("[RED] Sin conexion y sin intento en curso: se reintenta.");
-        rutinaReconexion = StartCoroutine(ReconectarRutina());
+    /// <summary>
+    /// Respaldo, cada segundo: si el celular quedo sin conexion y sin ningun intento en marcha
+    /// (algun fallo en el que Netcode no aviso), se vuelve a intentar. Asi nunca se queda "muerto".
+    /// </summary>
+    private IEnumerator VigilarConexionRutina()
+    {
+        var espera = new WaitForSecondsRealtime(1f);
+        while (true)
+        {
+            yield return espera;
+
+            var nm = NetworkManager.Singleton;
+            if (rutinaReconexion != null || nm == null || nm.IsServer || nm.ShutdownInProgress || nm.IsListening) continue;
+
+            Debug.Log("[RED] Sin conexion y sin intento en curso: se reintenta.");
+            IniciarReconexion();
+        }
     }
 
     private void StartServerMode()
@@ -126,6 +148,7 @@ public class NetworkManagerUI : MonoBehaviour
             modoCliente = true;
             // Se avisa tanto si se cae una conexion establecida como si falla el intento de conectar
             NetworkManager.Singleton.OnClientDisconnectCallback += OnDesconectadoDelServidor;
+            Ejecutor.StartCoroutine(VigilarConexionRutina());
         }
 
         SetTransportAsClient();
@@ -141,7 +164,7 @@ public class NetworkManagerUI : MonoBehaviour
             // Ej. el wifi aun esta apagado: StartClient falla al instante y Netcode NO avisa
             // con OnClientDisconnectCallback, asi que hay que volver a intentarlo desde aqui
             Debug.LogWarning("[RED] No se pudo iniciar la conexion (sin red?). Se reintenta...");
-            if (rutinaReconexion == null) rutinaReconexion = StartCoroutine(ReconectarRutina());
+            IniciarReconexion();
         }
     }
 
@@ -163,7 +186,7 @@ public class NetworkManagerUI : MonoBehaviour
         if (clientId != nm.LocalClientId && clientId != NetworkManager.ServerClientId) return;
 
         Debug.Log("[RED] Se perdio la conexion con la PC. Reintentando...");
-        if (rutinaReconexion == null) rutinaReconexion = StartCoroutine(ReconectarRutina());
+        IniciarReconexion();
     }
 
     private IEnumerator ReconectarRutina()
