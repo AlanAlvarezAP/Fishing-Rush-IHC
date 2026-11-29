@@ -3,7 +3,11 @@ using Unity.Netcode;
 
 public class FishSpawner : NetworkBehaviour
 {
+    [Tooltip("Pez principal (el de siempre)")]
     public GameObject fishPrefab;
+    [Tooltip("Otros tipos de pez, solo por variedad (todos dan 1 punto). Cada pez nuevo sale al azar " +
+             "entre el principal y estos, con la misma probabilidad. Deben estar en la Network Prefab List.")]
+    public GameObject[] pecesExtra;
 
     [Header("Limites del Lago")]
     public Transform lakeCenter;
@@ -65,8 +69,32 @@ public class FishSpawner : NetworkBehaviour
 
     void SpawnFishInLake()
     {
-        if (fishPrefab == null) return;
-        Spawnear(fishPrefab, PosicionAleatoriaEnLago());
+        GameObject prefab = ElegirPrefabPez();
+        if (prefab == null) return;
+        Spawnear(prefab, PosicionAleatoriaEnLago());
+    }
+
+    /// <summary>Al azar, con la misma probabilidad, entre fishPrefab y pecesExtra (se saltan los vacios).</summary>
+    private GameObject ElegirPrefabPez()
+    {
+        int total = fishPrefab != null ? 1 : 0;
+        if (pecesExtra != null) foreach (GameObject p in pecesExtra) if (p != null) total++;
+        if (total == 0) return null;
+
+        int elegido = Random.Range(0, total);
+        if (fishPrefab != null)
+        {
+            if (elegido == 0) return fishPrefab;
+            elegido--;
+        }
+
+        foreach (GameObject p in pecesExtra)
+        {
+            if (p == null) continue;
+            if (elegido == 0) return p;
+            elegido--;
+        }
+        return fishPrefab;
     }
 
     // ---------------- TIBURONES ----------------

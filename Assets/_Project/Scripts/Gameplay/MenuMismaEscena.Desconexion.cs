@@ -11,14 +11,14 @@ using Unity.Netcode;
 ///     * Se pierde la pesca en curso y el bote se detiene.
 ///     * Aviso: "Pescador / Conductor desconectado... esperando su reconexion" (y en la consola de la PC).
 /// - Al reconectarse se reanuda: el tiempo de la partida, la mina y el tambaleo se corren lo que
-///   duro la pausa. Si no vuelve en segundosMaxEsperaReconexion, game over para todos.
+///   duro la pausa. Si no vuelve en segundosEsperaReconexion, game over para todos.
 /// - El dispositivo que perdio la conexion ve "Reconectando..." mientras reintenta.
 /// </summary>
 public partial class MenuMismaEscena
 {
     [Header("Desconexion en plena partida")]
     [Tooltip("Segundos que se espera a que vuelva el jugador desconectado; despues, game over")]
-    public float segundosMaxEsperaReconexion = 60f;
+    public float segundosEsperaReconexion = 90f; // (nombre nuevo: asi no toma los 60 guardados en la escena)
 
     private const byte FALTA_PESCADOR = 1;
     private const byte FALTA_CONDUCTOR = 2;
@@ -41,7 +41,9 @@ public partial class MenuMismaEscena
 
     // ---------------- local ----------------
     private bool pausaAplicadaLocal = false;
-    private bool vioPartidaEnCurso = false; // cliente: la partida estaba en curso la ultima vez que tuvo red
+    // Cliente: la partida estaba en curso la ultima vez que tuvo red. static: sobrevive a la recarga
+    // de escena que hace NetworkManagerUI al perder la conexion, para seguir mostrando "Reconectando..."
+    private static bool vioPartidaEnCurso = false;
 
     // =====================================================================
     // ROLES DE LOS CLIENTES
@@ -127,7 +129,7 @@ public partial class MenuMismaEscena
         }
 
         Debug.LogWarning($"[RED] PARTIDA EN PAUSA: {TextoQuienFalta(faltan)} desconectado. " +
-                         $"Se espera su reconexion {segundosMaxEsperaReconexion:0} s.");
+                         $"Se espera su reconexion {segundosEsperaReconexion:0} s.");
     }
 
     private void ReanudarPartidaServidor()
@@ -164,9 +166,9 @@ public partial class MenuMismaEscena
         if (!IsSpawned || !IsServer || !PausaPorDesconexion) return;
 
         double esperado = NetworkManager.ServerTime.Time - desconexionInicioNet.Value;
-        if (esperado < segundosMaxEsperaReconexion) return;
+        if (esperado < segundosEsperaReconexion) return;
 
-        Debug.LogWarning($"[RED] {TextoQuienFalta(desconexionFaltanNet.Value)} no volvio en {segundosMaxEsperaReconexion:0} s: game over.");
+        Debug.LogWarning($"[RED] {TextoQuienFalta(desconexionFaltanNet.Value)} no volvio en {segundosEsperaReconexion:0} s: game over.");
         desconexionFaltanNet.Value = 0; // sin correr el tiempo: la partida termina aqui
         Time.timeScale = 1f;
         pausaAplicadaLocal = false;
@@ -217,7 +219,7 @@ public partial class MenuMismaEscena
     {
         byte faltan = desconexionFaltanNet.Value;
         double esperado = NetworkManager.ServerTime.Time - desconexionInicioNet.Value;
-        int restante = Mathf.Max(0, Mathf.CeilToInt(segundosMaxEsperaReconexion - (float)esperado));
+        int restante = Mathf.Max(0, Mathf.CeilToInt(segundosEsperaReconexion - (float)esperado));
 
         string quien = TextoQuienFalta(faltan);
         string verbo = faltan == (FALTA_PESCADOR | FALTA_CONDUCTOR) ? "desconectados" : "desconectado";
