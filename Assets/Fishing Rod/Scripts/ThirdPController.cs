@@ -320,7 +320,8 @@ public class ThirdPController : NetworkBehaviour
         if (!tieneControl) return;
 
         // Partida en pausa (alguien se desconecto): no se puede equipar, lanzar ni recoger
-        if (Time.timeScale <= 0f) return;
+        // ...o este celular perdio la red (sin red cuenta como "offline" y tendria control local)
+        if (NetworkManagerUI.ControlesBloqueadosPorRed) return;
 
         if (!isFishing) debugState = "No pescando";
         else if (isCastingInProcess) debugState = "Cargando tiro...";

@@ -24,10 +24,12 @@ public class NetworkManagerUI : MonoBehaviour
     [SerializeField] private ushort port = 7777;
 
     [Header("Tiempos de conexion (Unity Transport)")]
-    [Tooltip("Sin recibir nada en este tiempo se da la conexion por perdida (antes 30000: tardaba 30 s en notarlo)")]
-    [SerializeField] private int disconnectTimeoutMS = 5000;
-    [Tooltip("Cada cuanto se manda un latido si no hay otros mensajes (debe ser menor que el de desconexion)")]
-    [SerializeField] private int heartbeatTimeoutMS = 1000;
+    // (nombres nuevos a proposito: asi toman estos valores y no los 5000/1000 guardados en la escena)
+    [Tooltip("Sin recibir nada en este tiempo se da la conexion por perdida. 3000 = 3 s. " +
+             "Menos de 2000 no conviene: un bajon normal del wifi del celular ya contaria como desconexion")]
+    [SerializeField] private int msParaDarPorDesconectado = 3000;
+    [Tooltip("Cada cuanto se manda un latido si no hay otros mensajes (bastante menor que el de desconexion)")]
+    [SerializeField] private int msEntreLatidos = 500;
     [Tooltip("Espera de cada intento de conexion (antes 10000)")]
     [SerializeField] private int connectTimeoutMS = 1000;
     [Tooltip("Intentos por cada reconexion: 10 x 1 s = unos 10 s, luego se vuelve a empezar (antes 60 x 10 s = 10 min)")]
@@ -39,6 +41,16 @@ public class NetworkManagerUI : MonoBehaviour
 
     private bool modoCliente = false;
     private Coroutine rutinaReconexion;
+    private bool estuvoConectado = false; // este celular llego a conectarse con la PC (en esta carga de escena)
+
+    /// <summary>
+    /// Celular: perdio una conexion que ya tenia y aun no vuelve a conectarse. Mientras sea true,
+    /// los controles locales (bote, cana) no hacen nada. static: sobrevive a la recarga de escena.
+    /// </summary>
+    public static bool ConexionPerdida { get; private set; } = false;
+
+    /// <summary>Sin control: partida en pausa por desconexion (timeScale 0) o este celular sin red.</summary>
+    public static bool ControlesBloqueadosPorRed => ConexionPerdida || Time.timeScale <= 0f;
 
     private void Awake()
     {
@@ -148,6 +160,7 @@ public class NetworkManagerUI : MonoBehaviour
             modoCliente = true;
             // Se avisa tanto si se cae una conexion establecida como si falla el intento de conectar
             NetworkManager.Singleton.OnClientDisconnectCallback += OnDesconectadoDelServidor;
+            NetworkManager.Singleton.OnClientConnectedCallback += OnConectadoAlServidor;
             Ejecutor.StartCoroutine(VigilarConexionRutina());
         }
 
@@ -173,7 +186,16 @@ public class NetworkManagerUI : MonoBehaviour
         if (modoCliente && NetworkManager.Singleton != null)
         {
             NetworkManager.Singleton.OnClientDisconnectCallback -= OnDesconectadoDelServidor;
+            NetworkManager.Singleton.OnClientConnectedCallback -= OnConectadoAlServidor;
         }
+    }
+
+    private void OnConectadoAlServidor(ulong clientId)
+    {
+        var nm = NetworkManager.Singleton;
+        if (nm == null || nm.IsServer || clientId != nm.LocalClientId) return;
+        estuvoConectado = true;
+        ConexionPerdida = false;
     }
 
     // ---------------- RECONEXION AUTOMATICA (solo celulares) ----------------
@@ -185,8 +207,45 @@ public class NetworkManagerUI : MonoBehaviour
         if (nm == null || nm.IsServer) return;
         if (clientId != nm.LocalClientId && clientId != NetworkManager.ServerClientId) return;
 
-        Debug.Log("[RED] Se perdio la conexion con la PC. Reintentando...");
+        if (rutinaReconexion != null) return;
+
+        if (estuvoConectado)
+        {
+            ConexionPerdida = true; // controles bloqueados hasta volver a conectarse
+            // Volver a conectar en la misma escena no funciona en Netcode: los objetos de la escena
+            // ya se usaron en la conexion anterior y la PC no logra sincronizarlos otra vez (por eso
+            // solo conectaba al cerrar y abrir el juego). Se hace lo mismo que al abrir el juego.
+            Debug.Log("[RED] Se perdio la conexion con la PC. Se recarga la escena y se reconecta...");
+            rutinaReconexion = Ejecutor.StartCoroutine(RecargarEscenaRutina());
+            return;
+        }
+
+        Debug.Log("[RED] No se pudo conectar con la PC. Reintentando...");
         IniciarReconexion();
+    }
+
+    /// <summary>
+    /// Celular que ya estaba conectado y perdio la red: se cierra Netcode, se destruye el
+    /// NetworkManager (vive en DontDestroyOnLoad) y se recarga la escena. La escena nueva trae su
+    /// NetworkManager y este script vuelve a conectarse solo (Start), con los reintentos de siempre.
+    /// Al conectarse, la PC le manda el estado actual (partida, tutorial, game over...).
+    /// </summary>
+    private IEnumerator RecargarEscenaRutina()
+    {
+        var nm = NetworkManager.Singleton;
+
+        while (nm != null && (nm.ShutdownInProgress || nm.IsListening))
+        {
+            if (!nm.ShutdownInProgress && nm.IsListening) nm.Shutdown();
+            yield return null;
+        }
+
+        Time.timeScale = 1f; // por si estaba en la pausa por desconexion del otro jugador
+
+        int escena = UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex;
+        if (nm != null) Destroy(nm.gameObject);
+        UnityEngine.SceneManagement.SceneManager.LoadScene(escena);
+        // (esta corrutina corre en el NetworkManager: termina aqui, al destruirse)
     }
 
     private IEnumerator ReconectarRutina()
@@ -236,8 +295,8 @@ public class NetworkManagerUI : MonoBehaviour
     /// <summary>Los mismos tiempos en la PC y en los celulares (se aplican antes de conectar).</summary>
     private void AplicarTiempos(UnityTransport transport)
     {
-        transport.DisconnectTimeoutMS = disconnectTimeoutMS;
-        transport.HeartbeatTimeoutMS = Mathf.Min(heartbeatTimeoutMS, disconnectTimeoutMS / 2);
+        transport.DisconnectTimeoutMS = msParaDarPorDesconectado;
+        transport.HeartbeatTimeoutMS = Mathf.Min(msEntreLatidos, msParaDarPorDesconectado / 3);
         transport.ConnectTimeoutMS = connectTimeoutMS;
         transport.MaxConnectAttempts = maxConnectAttempts;
     }

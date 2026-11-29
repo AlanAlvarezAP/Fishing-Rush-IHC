@@ -499,7 +499,8 @@ public class BoatController : NetworkBehaviour
         // Celular conductor: envia su input al servidor cuando cambia
         if (!offline && !IsServer && IsSpawned && ConfigJugador.RolActual == TipoJugador.Jugador2_ConductorTablet)
         {
-            Vector2 inputTablet = ReadInput();
+            // Partida en pausa por desconexion: se manda input cero (el bote no debe moverse)
+            Vector2 inputTablet = NetworkManagerUI.ControlesBloqueadosPorRed ? Vector2.zero : ReadInput();
             bool cambio = (inputTablet - ultimoInputEnviado).sqrMagnitude > 0.0001f || giroPorInclinacion != ultimoGiroPorInclinacionEnviado;
             if (cambio && Time.unscaledTime >= proximoEnvioInput)
             {
@@ -512,7 +513,11 @@ public class BoatController : NetworkBehaviour
 
         if (IsServer || offline)
         {
-            if (movimientoHabilitado && !EstaInmovilizado)
+            // Tablet que perdio la red: sin red cuenta como "offline" (modo pruebas) y movia el bote
+            // con el tactil local. Mientras se reconecta, el bote no se mueve.
+            bool sinControl = offline && NetworkManagerUI.ConexionPerdida;
+
+            if (movimientoHabilitado && !EstaInmovilizado && !sinControl)
             {
                 // Input del conductor remoto; sin red (pruebas) se usa el tactil local
                 bool remoto = inputRemoto.sqrMagnitude > 0.0001f;
@@ -721,6 +726,9 @@ public class BoatController : NetworkBehaviour
     [ServerRpc(RequireOwnership = false)]
     private void EnviarInputBoteServerRpc(Vector2 input, bool porInclinacion)
     {
+        // Partida en pausa por desconexion: se ignora (si no, al reanudar seguiria con este input)
+        if (Time.timeScale <= 0f) { inputRemoto = Vector2.zero; return; }
+
         inputRemoto = Vector2.ClampMagnitude(input, 1f);
         giroRemotoPorInclinacion = porInclinacion;
     }
