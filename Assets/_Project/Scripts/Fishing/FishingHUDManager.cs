@@ -64,6 +64,7 @@ public class FishingHUDManager : MonoBehaviour
             Destroy(gameObject);
             return;
         }
+        UISiempreEncima.Asegurar(gameObject); // que nada 3D tape el minijuego de pesca
         HideAllLocal();
     }
 

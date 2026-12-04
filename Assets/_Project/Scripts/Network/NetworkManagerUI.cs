@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
@@ -38,6 +39,10 @@ public class NetworkManagerUI : MonoBehaviour
     [Header("Reconexion (celulares)")]
     [Tooltip("Segundos entre intentos de reconexion cuando el celular pierde la conexion con la PC")]
     [SerializeField] private float segundosEntreReintentos = 3f;
+    [Tooltip("Celular que perdio la conexion: apenas la PC vuelve a responder, se reinicia la app sola " +
+             "(igual que cerrarla y abrirla), asi se sincroniza desde cero con el estado actual de la partida")]
+    [SerializeField] private bool reiniciarAppAlReconectar = true;
+    private bool reiniciando = false;
 
     private bool modoCliente = false;
     private Coroutine rutinaReconexion;
@@ -161,6 +166,7 @@ public class NetworkManagerUI : MonoBehaviour
             // Se avisa tanto si se cae una conexion establecida como si falla el intento de conectar
             NetworkManager.Singleton.OnClientDisconnectCallback += OnDesconectadoDelServidor;
             NetworkManager.Singleton.OnClientConnectedCallback += OnConectadoAlServidor;
+            NetworkManager.Singleton.NetworkConfig.NetworkTransport.OnTransportEvent += AlEventoTransporte;
             Ejecutor.StartCoroutine(VigilarConexionRutina());
         }
 
@@ -187,7 +193,72 @@ public class NetworkManagerUI : MonoBehaviour
         {
             NetworkManager.Singleton.OnClientDisconnectCallback -= OnDesconectadoDelServidor;
             NetworkManager.Singleton.OnClientConnectedCallback -= OnConectadoAlServidor;
+            if (NetworkManager.Singleton.NetworkConfig != null && NetworkManager.Singleton.NetworkConfig.NetworkTransport != null)
+                NetworkManager.Singleton.NetworkConfig.NetworkTransport.OnTransportEvent -= AlEventoTransporte;
         }
+    }
+
+    // ---------------- REINICIO DE LA APP AL RECONECTAR (solo celulares) ----------------
+    // Reconectarse dentro de la misma app falla al sincronizar los objetos de la escena, pero al
+    // cerrar y abrir la app si funciona. Asi que: el celular se queda congelado con "Reconectando..."
+    // mientras no hay red, y en cuanto la PC responde (el transporte se conecta), la app se reinicia
+    // sola y se conecta desde cero; la PC le manda el estado actual (partida, pausa, game over...).
+    private void AlEventoTransporte(NetworkEvent tipo, ulong clientId, ArraySegment<byte> datos, float hora)
+    {
+        if (tipo != NetworkEvent.Connect || !ConexionPerdida || !reiniciarAppAlReconectar || reiniciando) return;
+
+        reiniciando = true;
+        Debug.Log("[RED] La PC respondio de nuevo: se reinicia la app para sincronizar desde cero.");
+        Ejecutor.StartCoroutine(ReiniciarRutina());
+    }
+
+    private IEnumerator ReiniciarRutina()
+    {
+        yield return null; // que Netcode termine de procesar el evento de este frame
+        if (!ReiniciarAplicacion())
+        {
+            // No se pudo (editor o error): se sigue con la reconexion normal dentro de la app
+            reiniciando = false;
+        }
+    }
+
+    /// <summary>
+    /// Android: abre de nuevo la app (nueva tarea) y cierra el proceso actual, como cerrarla y abrirla.
+    /// Devuelve false si no se pudo (por ejemplo en el editor).
+    /// </summary>
+    private static bool ReiniciarAplicacion()
+    {
+#if UNITY_ANDROID && !UNITY_EDITOR
+        try
+        {
+            using (var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+            using (var actividad = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+            using (var gestor = actividad.Call<AndroidJavaObject>("getPackageManager"))
+            using (var intent = gestor.Call<AndroidJavaObject>("getLaunchIntentForPackage", actividad.Call<string>("getPackageName")))
+            {
+                const int FLAG_ACTIVITY_NEW_TASK = 0x10000000;
+                const int FLAG_ACTIVITY_CLEAR_TASK = 0x00008000;
+                using (intent.Call<AndroidJavaObject>("addFlags", FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_CLEAR_TASK)) { }
+
+                actividad.Call("startActivity", intent);
+                actividad.Call("finish");
+            }
+
+            using (var proceso = new AndroidJavaClass("android.os.Process"))
+            {
+                proceso.CallStatic("killProcess", proceso.CallStatic<int>("myPid"));
+            }
+            return true;
+        }
+        catch (Exception e)
+        {
+            Debug.LogError("[RED] No se pudo reiniciar la app: " + e.Message);
+            return false;
+        }
+#else
+        Debug.LogWarning("[RED] (Editor) Aqui el celular reiniciaria la app; en el editor se sigue reconectando sin reiniciar.");
+        return false;
+#endif
     }
 
     private void OnConectadoAlServidor(ulong clientId)
@@ -211,41 +282,18 @@ public class NetworkManagerUI : MonoBehaviour
 
         if (estuvoConectado)
         {
-            ConexionPerdida = true; // controles bloqueados hasta volver a conectarse
-            // Volver a conectar en la misma escena no funciona en Netcode: los objetos de la escena
-            // ya se usaron en la conexion anterior y la PC no logra sincronizarlos otra vez (por eso
-            // solo conectaba al cerrar y abrir el juego). Se hace lo mismo que al abrir el juego.
-            Debug.Log("[RED] Se perdio la conexion con la PC. Se recarga la escena y se reconecta...");
-            rutinaReconexion = Ejecutor.StartCoroutine(RecargarEscenaRutina());
-            return;
+            // Se reconecta EN EL MISMO LUGAR (sin recargar la escena): la pantalla se queda como
+            // estaba, con los controles bloqueados y el aviso "Reconectando...", hasta que vuelve la red.
+            // Al reconectarse, la PC le manda el estado actual (partida, pausa, game over...).
+            ConexionPerdida = true;
+            Debug.Log("[RED] Se perdio la conexion con la PC. Reconectando...");
         }
-
-        Debug.Log("[RED] No se pudo conectar con la PC. Reintentando...");
-        IniciarReconexion();
-    }
-
-    /// <summary>
-    /// Celular que ya estaba conectado y perdio la red: se cierra Netcode, se destruye el
-    /// NetworkManager (vive en DontDestroyOnLoad) y se recarga la escena. La escena nueva trae su
-    /// NetworkManager y este script vuelve a conectarse solo (Start), con los reintentos de siempre.
-    /// Al conectarse, la PC le manda el estado actual (partida, tutorial, game over...).
-    /// </summary>
-    private IEnumerator RecargarEscenaRutina()
-    {
-        var nm = NetworkManager.Singleton;
-
-        while (nm != null && (nm.ShutdownInProgress || nm.IsListening))
+        else
         {
-            if (!nm.ShutdownInProgress && nm.IsListening) nm.Shutdown();
-            yield return null;
+            Debug.Log("[RED] No se pudo conectar con la PC. Reintentando...");
         }
 
-        Time.timeScale = 1f; // por si estaba en la pausa por desconexion del otro jugador
-
-        int escena = UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex;
-        if (nm != null) Destroy(nm.gameObject);
-        UnityEngine.SceneManagement.SceneManager.LoadScene(escena);
-        // (esta corrutina corre en el NetworkManager: termina aqui, al destruirse)
+        IniciarReconexion();
     }
 
     private IEnumerator ReconectarRutina()

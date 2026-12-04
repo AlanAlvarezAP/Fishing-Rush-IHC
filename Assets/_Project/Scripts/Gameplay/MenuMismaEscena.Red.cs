@@ -80,6 +80,7 @@ public partial class MenuMismaEscena
     {
         if (clientId == NetworkManager.ServerClientId) return;
         Debug.Log($"[RED] Cliente {clientId} conectado, esperando que indique su rol...");
+        DiagnosticoRed.EscribirObjetosDeEscenaServidor(clientId);
     }
 
     private void OnClienteDesconectadoLog(ulong clientId)

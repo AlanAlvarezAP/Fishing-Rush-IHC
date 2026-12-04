@@ -43,6 +43,9 @@ public class AnunciosUI : MonoBehaviour
     {
         if (Instance == null) Instance = this;
 
+        // Puntaje, tiempo, estado y anuncios: siempre por encima del pescador, la cana, el bote...
+        UISiempreEncima.Asegurar(gameObject);
+
         if (tileAnuncios != null) tileAnuncios.SetActive(false);
         if (imgGestoCentral != null) imgGestoCentral.gameObject.SetActive(false);
     }
