@@ -5,8 +5,8 @@ public class FishSpawner : NetworkBehaviour
 {
     [Tooltip("Pez principal (el de siempre)")]
     public GameObject fishPrefab;
-    [Tooltip("Otros tipos de pez, solo por variedad (todos dan 1 punto). Cada pez nuevo sale al azar " +
-             "entre el principal y estos, con la misma probabilidad. Deben estar en la Network Prefab List.")]
+    [Tooltip("Otros tipos de pez, solo por variedad (todos dan 1 punto). Salen intercalados con el " +
+             "principal: 1, 2, 1, 2... Deben estar en la Network Prefab List.")]
     public GameObject[] pecesExtra;
 
     [Header("Limites del Lago")]
@@ -18,6 +18,7 @@ public class FishSpawner : NetworkBehaviour
     public int maxFishCount = 20;
     public float spawnInterval = 5f;
     private float timer = 0f;
+    private int siguienteTipoPez = 0; // turno del tipo de pez que sale a continuacion
 
     // TIBURONES: aparecen por su cuenta, independientes de los peces (antes solo podian salir
     // "en lugar de" un pez nuevo, y con el lago lleno de peces no salia ninguno).
@@ -74,14 +75,19 @@ public class FishSpawner : NetworkBehaviour
         Spawnear(prefab, PosicionAleatoriaEnLago());
     }
 
-    /// <summary>Al azar, con la misma probabilidad, entre fishPrefab y pecesExtra (se saltan los vacios).</summary>
+    /// <summary>
+    /// Intercalado: fishPrefab, luego cada uno de pecesExtra, y vuelve a empezar (se saltan los vacios).
+    /// Con 2 tipos: 1, 2, 1, 2... (siempre mitad y mitad).
+    /// </summary>
     private GameObject ElegirPrefabPez()
     {
         int total = fishPrefab != null ? 1 : 0;
         if (pecesExtra != null) foreach (GameObject p in pecesExtra) if (p != null) total++;
         if (total == 0) return null;
 
-        int elegido = Random.Range(0, total);
+        int elegido = siguienteTipoPez % total;
+        siguienteTipoPez = (elegido + 1) % total;
+
         if (fishPrefab != null)
         {
             if (elegido == 0) return fishPrefab;
@@ -229,6 +235,7 @@ public class FishSpawner : NetworkBehaviour
 
         ClearAllFish();
         timer = spawnInterval;
+        siguienteTipoPez = 0; // cada partida empieza con el pez principal
 
         // Vuelve a poner los tiburones iniciales en cuanto empiece la partida
         tiburonesIniciados = false;
